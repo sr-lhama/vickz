@@ -25,12 +25,21 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq sshpass
           umask 077
+          scanned="$(mktemp)"
           keys="$(mktemp)"
           batch="$(mktemp)"
-          trap 'rm -f "$keys" "$batch"' EXIT
-          ssh-keyscan -T 15 -p "$SFTP_PORT" -t ed25519 "$SFTP_HOST" > "$keys"
-          fingerprint="$(ssh-keygen -lf "$keys" -E sha256 | awk '{print $2}' | sort -u)"
-          test "$fingerprint" = 'SHA256:1gx2w8Rtv3wCgi7Jh8myf/KVd72cRQbow03UP8P095Q' || { echo 'IONOS host fingerprint mismatch; deployment stopped.'; exit 1; }
+          trap 'rm -f "$scanned" "$keys" "$batch"' EXIT
+          ssh-keyscan -T 15 -p "$SFTP_PORT" -t ed25519,ecdsa,rsa "$SFTP_HOST" > "$scanned"
+          while IFS= read -r key; do
+            [[ -n "$key" && "$key" != \#* ]] || continue
+            fingerprint="$(printf '%s\n' "$key" | ssh-keygen -lf - -E sha256 | awk '{print $2}')"
+            case "$fingerprint" in
+              SHA256:1gx2w8Rtv3wCgi7Jh8myf/KVd72cRQbow03UP8P095Q|SHA256:J4oM+B2g7zZWAI3DolXR1e4vdIMrGO301kEN14/slsQ|SHA256:psLDE8kfhoS9GWrc/GTrdlPvyKPcWcGZv2JxOCvwF3w)
+                printf '%s\n' "$key" >> "$keys" ;;
+              *) echo "Unrecognized server fingerprint: $fingerprint" ;;
+            esac
+          done < "$scanned"
+          test -s "$keys" || { echo 'No official IONOS host fingerprint matched; deployment stopped.'; exit 1; }
           for file in index.html about.html manifesto.html preview.html; do test -s "$file"; done
           printf '%s\n' 'cd /public/vickz' 'put about.html' 'put manifesto.html' 'put preview.html' 'put index.html' 'ls -l' > "$batch"
-          sshpass -e sftp -oBatchMode=no -oStrictHostKeyChecking=yes -oUserKnownHostsFile="$keys" -oGlobalKnownHostsFile=/dev/null -oHostKeyAlgorithms=ssh-ed25519 -oPreferredAuthentications=password,keyboard-interactive -oPubkeyAuthentication=no -oNumberOfPasswordPrompts=1 -P "$SFTP_PORT" -b "$batch" "$SFTP_USER@$SFTP_HOST"
+          sshpass -e sftp -oBatchMode=no -oStrictHostKeyChecking=yes -oUserKnownHostsFile="$keys" -oGlobalKnownHostsFile=/dev/null -oPreferredAuthentications=password,keyboard-interactive -oPubkeyAuthentication=no -oNumberOfPasswordPrompts=1 -P "$SFTP_PORT" -b "$batch" "$SFTP_USER@$SFTP_HOST"
